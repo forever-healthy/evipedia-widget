@@ -18,7 +18,7 @@
 (function (global) {
   "use strict";
 
-  var VERSION = "1.0.12";
+  var VERSION = "1.0.13";
 
   var BASE_URL = "https://evipedia.ai"; // where reviews.json and reviews are served
   var ATTR = "data-evipedia";           // attribute that marks opt-in terms
@@ -41,18 +41,13 @@
   //      isAcronymName() + the case gate in autoWrap(). The lowercase word
   //      ("same", "age", "hit") is left alone; only the exact acronym casing
   //      links. This self-maintains as new acronym reviews are added.
-  //   2. AUTO_STOPWORDS below — the residual non-acronym homographs that layer 1
-  //      can't catch because they are Title/lowercase common words (e.g. "His"
-  //      for Histidine, which appears capitalized at every sentence start). These
-  //      are never auto-highlighted, but STILL resolve when an author marks them
-  //      explicitly with data-evipedia (manual mode is unaffected).
-  //
-  // Keep this list tiny and deliberate — only add a term after confirming its
-  // everyday meaning is almost never the intervention.
-  var AUTO_STOPWORDS = { "his": 1, "gal": 1, "sar": 1, "acid": 1, "adam": 1, "molly": 1,
-    "elder": 1, "bailing": 1, "vegetal": 1, "melissa": 1,
-    "gegen": 1,    // gegen: German "against" (Kudzu alias)
-    "may": 1 };    // may: the verb / month (Hawthorn alias)
+  //   2. The stop lists in Evipedia (core/aliases/stoplist-*.txt) — the residual
+  //      non-acronym homographs that layer 1 can't catch because they are
+  //      Title/lowercase common words (e.g. "His" for Histidine, which appears
+  //      capitalized at every sentence start). /reviews.json delivers such a name
+  //      in `ambiguous_names`, not in `alternate_names`, so it never arrives
+  //      here. A page reports a wrongly marked word to Evipedia; there is no
+  //      list in this file.
 
   var config = null;         // resolved options, set by init()
   var indexPromise = null;   // Promise<{ byKey, names }>, reviews.json fetched once
@@ -158,6 +153,13 @@
     }
   }
 
+  // The card's title: the review's topic ("Topical NMN for Hair Regrowth"), so
+  // the reader sees which review the sentence comes from when several reviews
+  // share one name. Falls back to the bare name.
+  function cardTitle(review) {
+    return String(review.canonical_topic || review.canonical_name || "");
+  }
+
   // Build the lookup from reviews.json:
   //   byKey — normalized key -> review, indexed under every plausible key
   //           (slug/id, canonical name, alternate names, permalink tail) so a
@@ -193,6 +195,19 @@
       var key = norm(k);
       if (key && !data.byKey[key]) { data.byKey[key] = review; strong[key] = true; }
     }
+    // Several reviews can share one CANONICAL name ("Fisetin" for Health &
+    // Longevity and as a Senolytic Therapy). The general review takes the name
+    // whatever the order in reviews.json; with no general review the first one
+    // keeps it. A key held through a slug, id or permalink tail is never taken.
+    var byName = {}; // keys claimed through a canonical name
+    function claimName(k, review) {
+      var key = norm(k);
+      if (!key) return;
+      var cur = data.byKey[key];
+      if (!cur) { data.byKey[key] = review; strong[key] = true; byName[key] = true; }
+      else if (byName[key] && isGeneralTopic(review) && !isGeneralTopic(cur))
+        data.byKey[key] = review;
+    }
     // When an ALTERNATE name matches two reviews, rank the candidates:
     //   1. the general health-&-longevity review over a condition-specific one
     //      (e.g. "Ascorbic Acid": "Vitamin C" over "High-Dose Vitamin C to Treat
@@ -215,8 +230,9 @@
     }
     // Pass 1: strong keys — slug, id, canonical name, permalink tail.
     reviews.forEach(function (review) {
-      [review.slug, review.id, review.canonical_name, permalinkTail(review.permalink)]
+      [review.slug, review.id, permalinkTail(review.permalink)]
         .forEach(function (k) { claim(k, review); });
+      claimName(review.canonical_name, review);
     });
     // Pass 2: alternate names — only for keys no strong key already took, with
     // the generic-preference tie-break above when two alternates collide.
@@ -342,7 +358,7 @@
       content.innerHTML =
         '<div class="body">' +
           '<p class="kicker">evipedia · evidence review</p>' +
-          '<p class="title">' + escapeHtml(review.canonical_name) + "</p>" +
+          '<p class="title">' + escapeHtml(cardTitle(review)) + "</p>" +
           '<p class="conclusion">' + escapeHtml(firstSentence(review.er_conclusion)) + "</p>" +
           '<a class="more" href="' + escapeHtml(reviewUrl(review.permalink)) +
             '" target="_blank" rel="noopener">See the review →</a>' +
@@ -494,9 +510,8 @@
     var uniq = {};
     data.names.forEach(function (n) {
       var t = String(n == null ? "" : n).trim();
-      // Drop names shorter than the floor, and stop-words entirely (layer 2) —
-      // they are never auto-matched, though manual data-evipedia marks still work.
-      if (t.length >= config.minAutoLength && !AUTO_STOPWORDS[t.toLowerCase()]) {
+      // Drop names shorter than the floor.
+      if (t.length >= config.minAutoLength) {
         uniq[t.toLowerCase()] = t;
       }
     });

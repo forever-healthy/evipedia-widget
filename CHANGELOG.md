@@ -1,6 +1,12 @@
 # Evipedia Widget - Change Log
 
 
+### v1.0.13 — 2026-11-29
+
+* The hover card's title is the review's topic, e.g. "Topical NMN for Hair Regrowth" instead of "Topical NMN", so it is clear which review the sentence comes from when several reviews share one name
+* A name that several reviews share ("Fisetin") leads to the general Health & Longevity review, whatever the order of `/reviews.json`
+* The built-in list of ambiguous words ("his", "may", "acid", ...) is gone. Evipedia holds such names back itself: `/reviews.json` delivers them in `ambiguous_names`, which the widget does not match
+
 ### v1.0.12 — 2026-11-29
 
 * Auto mode finds a term that the page splits across inline elements, e.g. "GLP-1" written as `<span>GLP</span><span>-</span><span>1</span>` or "<b>Low-Dose</b> <i>Aspirin</i>". Each piece gets its own term span; the page's own elements stay as they are. A term never joins across a block, a line break or a link
