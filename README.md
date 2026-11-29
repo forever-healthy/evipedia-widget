@@ -8,6 +8,8 @@ A small embeddable JavaScript widget that surfaces [evipedia.ai](https://evipedi
 
 When a reader hovers over a marked intervention name, the widget shows a compact card summarizing Evipedia's evidence review, with a click-through to the full review.
 
+This project is part of the Forever Healthy [Longevity AI Stack](https://forever-healthy.org/longevity-ai-stack/).
+
 ## Install
 
 The widget is served as a single static file from evipedia.ai — no build step, no npm install:
