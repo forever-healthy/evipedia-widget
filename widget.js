@@ -18,7 +18,7 @@
 (function (global) {
   "use strict";
 
-  var VERSION = "1.0.11";
+  var VERSION = "1.0.12";
 
   var BASE_URL = "https://evipedia.ai"; // where reviews.json and reviews are served
   var ATTR = "data-evipedia";           // attribute that marks opt-in terms
@@ -272,7 +272,7 @@
   // First sentence of a conclusion, for the compact hover card. Splits on
   // sentence-ending punctuation followed by whitespace, but skips decimals
   // (3.5) and common abbreviations (e.g., i.e., vs.) so they don't cut short.
-  var ABBR = /^(?:e\.g|i\.e|vs|etc|approx|cf|al|Dr|Mr|Mrs|Ms|Prof|Fig)$/i;
+  var ABBR = /^(?:e\.g|i\.e|vs|etc|approx|cf|al|Dr|Mr|Mrs|Ms|Prof|Fig|St|Jr|Sr)$/i;
   function firstSentence(text) {
     var s = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
     for (var i = 0; i < s.length; i++) {
@@ -475,6 +475,14 @@
     return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
+  // Build a regex fragment for one name that treats spaces and hyphens as
+  // interchangeable separators, so "Medium-Chain Triglycerides" also matches
+  // "medium chain triglycerides" on the page (and vice versa). norm() already
+  // collapses both to the same key, so the byKey lookup still resolves.
+  function namePattern(name) {
+    return escapeRegExp(name).replace(/[\s-]+/g, "[\\s-]+");
+  }
+
   // Elements whose text we never rewrite (interactive, code, or editable).
   var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEXTAREA: 1, INPUT: 1,
     A: 1, BUTTON: 1, SELECT: 1, OPTION: 1, CODE: 1, PRE: 1, KBD: 1, SAMP: 1 };
@@ -504,7 +512,7 @@
     // not the term — see endsAt(). (s?) also matches a plural — "statins",
     // "GLP-1s" — looked up by the singular.
     data.__pattern = list.length
-      ? new RegExp("(^|[^\\p{L}\\p{N}])(" + list.map(escapeRegExp).join("|") + ")(s?)(?![\\p{L}\\p{N}]|[\\p{Pd}\\u2212]\\p{N})", "giu")
+      ? new RegExp("(^|[^\\p{L}\\p{N}])(" + list.map(namePattern).join("|") + ")(s?)(?![\\p{L}\\p{N}]|[\\p{Pd}\\u2212]\\p{N})", "giu")
       : null;
     return data.__pattern;
   }
@@ -566,8 +574,9 @@
   }
 
   // Should this text node's content be considered for auto-linking?
+  // Whitespace-only nodes are eligible: they can sit inside a split term.
   function autoEligible(node) {
-    if (!node.nodeValue || !/\S/.test(node.nodeValue)) return false;
+    if (!node.nodeValue) return false;
     for (var p = node.parentNode; p && p.nodeType === 1; p = p.parentNode) {
       if (SKIP_TAGS[p.tagName]) return false;
       if (p.isContentEditable) return false;
@@ -578,7 +587,7 @@
     return true;
   }
 
-  // Replace known names inside one text node with bound term spans.
+  // Every term in one stretch of text, as { start, end, key, review }.
   //
   // The regex matches longest-first, so the name it finds at a given spot may be
   // one we have to reject (self-link, wrong acronym casing, already linked). A
@@ -589,11 +598,12 @@
   // So on a rejection we retry with the shorter names starting at the same spot,
   // and failing that resume one character in rather than past the whole match,
   // so names nested further inside it still get their turn.
-  function autoWrap(node, data, pattern) {
-    var text = node.nodeValue;
-    var lowerText = null; // built on first rejection only
+  //
+  // Kept identical in the Evipedia widget (widget.js) and the browser extension
+  // (src/content.js): a change here is made in both.
+  function autoMatches(text, data, pattern) {
+    var out = [], lowerText = null, m; // lowerText is built on first rejection only
     pattern.lastIndex = 0;
-    var frag = null, last = 0, added = 0, m;
     while ((m = pattern.exec(text))) {
       var start = m.index + m[1].length; // skip the boundary char captured in m[1]
       var name = m[2];
@@ -609,22 +619,86 @@
       if (!name) { pattern.lastIndex = start + 1; continue; }
       var end = start + name.length + plural.length; // include a plural "s"
       pattern.lastIndex = end; // may be shorter than the raw match
-      if (!frag) frag = document.createDocumentFragment();
-      frag.appendChild(document.createTextNode(text.slice(last, start)));
-      var span = document.createElement("span");
-      span.setAttribute(ATTR, norm(name));
-      span.textContent = name + plural;
-      enhance(span, review);
-      frag.appendChild(span);
-      last = end;
-      added++;
-      if (config.autoLinkOnce) linkedTerms[norm(name)] = true;
+      var key = norm(name);
+      out.push({ start: start, end: end, key: key, review: review });
+      if (config.autoLinkOnce) linkedTerms[key] = true;
     }
-    if (frag) {
-      frag.appendChild(document.createTextNode(text.slice(last)));
+    return out;
+  }
+
+  // Inline tags that don't break a line of text. Sites split words across
+  // adjacent inline elements — x.com search results render the query "glp-1" as
+  // <span>GLP</span><span>-</span><span>1</span> — so terms are matched over runs
+  // of consecutive eligible text within one block, not per text node.
+  var INLINE_TAGS = { SPAN: 1, B: 1, STRONG: 1, I: 1, EM: 1, U: 1, S: 1, MARK: 1,
+    SMALL: 1, SUB: 1, SUP: 1, ABBR: 1, CITE: 1, Q: 1, DFN: 1, TIME: 1, VAR: 1,
+    BDI: 1, BDO: 1, FONT: 1, INS: 1, DEL: 1, DATA: 1, WBR: 1 };
+
+  function blockOf(node) {
+    var p = node.nodeType === 1 ? node : node.parentNode;
+    while (p && p.nodeType === 1 && INLINE_TAGS[p.tagName] && p !== document.body) p = p.parentNode;
+    return p;
+  }
+
+  // Split root's text into runs: consecutive eligible text nodes in the same
+  // block, broken by any non-inline element (br, img, a, nested block, …).
+  function collectRuns(root) {
+    var runs = [], cur = null, curBlock = null, node;
+    function end() {
+      if (cur && /\S/.test(cur.text)) runs.push(cur);
+      cur = null;
+    }
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null);
+    while ((node = walker.nextNode())) {
+      if (node.nodeType === 1) {
+        if (!INLINE_TAGS[node.tagName]) end();
+        continue;
+      }
+      if (!autoEligible(node)) { end(); continue; }
+      var block = blockOf(node);
+      if (!cur || block !== curBlock) {
+        end();
+        cur = { nodes: [], starts: [], text: "" };
+        curBlock = block;
+      }
+      cur.starts.push(cur.text.length);
+      cur.nodes.push(node);
+      cur.text += node.nodeValue;
+    }
+    end();
+    return runs;
+  }
+
+  // Replace the terms of one run with bound term spans. A term that spans
+  // several text nodes gets one span per node, all bound to the same review, so
+  // the page's own inline elements stay as they are.
+  function autoWrap(run, data, pattern) {
+    var matches = autoMatches(run.text, data, pattern);
+    if (!matches.length) return 0;
+    var segs = run.nodes.map(function () { return []; });
+    matches.forEach(function (mt) {
+      for (var i = 0; i < run.nodes.length; i++) {
+        var st = run.starts[i], en = st + run.nodes[i].nodeValue.length;
+        var a = Math.max(mt.start, st), b = Math.min(mt.end, en);
+        if (a < b) segs[i].push({ a: a - st, b: b - st, m: mt });
+      }
+    });
+    run.nodes.forEach(function (node, i) {
+      if (!segs[i].length || !node.parentNode) return;
+      var text = node.nodeValue, frag = document.createDocumentFragment(), last = 0;
+      segs[i].forEach(function (sg) {
+        if (sg.a > last) frag.appendChild(document.createTextNode(text.slice(last, sg.a)));
+        var span = document.createElement("span");
+        span.setAttribute(ATTR, sg.m.key);
+        span.textContent = text.slice(sg.a, sg.b);
+        enhance(span, sg.m.review);
+        frag.appendChild(span);
+        last = sg.b;
+      });
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
       node.parentNode.replaceChild(frag, node);
-    }
-    return added;
+    });
+    return matches.length;
   }
 
   // Scan `root` (default: the whole body) — an element subtree or one text node.
@@ -632,16 +706,14 @@
     var pattern = autoPattern(data);
     root = root || document.body;
     if (!pattern || !root) return 0;
-    var nodes = [], node;
-    if (root.nodeType === 3) {
-      if (autoEligible(root)) nodes.push(root);
-    } else {
-      // Collect first — we must not mutate the tree while walking it.
-      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-      while ((node = walker.nextNode())) if (autoEligible(node)) nodes.push(node);
-    }
+    // Widen to the enclosing block so a new/changed piece is rejoined with its
+    // neighbouring inline text.
+    if (root.nodeType !== 1 || INLINE_TAGS[root.tagName]) root = blockOf(root);
+    if (!root) return 0;
     var added = 0;
-    nodes.forEach(function (n) { added += autoWrap(n, data, pattern); });
+    // collectRuns() returns before anything is rewritten — we must not mutate
+    // the tree while walking it.
+    collectRuns(root).forEach(function (run) { added += autoWrap(run, data, pattern); });
     return added;
   }
 

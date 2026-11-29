@@ -17,6 +17,8 @@ concurrency:
 
 jobs:
   deploy:
+    # Lives in the dev repo so Dependabot updates it there; only deploys in the public repo.
+    if: github.repository == 'forever-healthy/evipedia-widget'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

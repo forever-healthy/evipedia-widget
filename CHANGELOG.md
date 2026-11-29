@@ -1,6 +1,13 @@
 # Evipedia Widget - Change Log
 
 
+### v1.0.12 — 2026-11-29
+
+* Auto mode finds a term that the page splits across inline elements, e.g. "GLP-1" written as `<span>GLP</span><span>-</span><span>1</span>` or "<b>Low-Dose</b> <i>Aspirin</i>". Each piece gets its own term span; the page's own elements stay as they are. A term never joins across a block, a line break or a link
+* Spaces and hyphens in a name are interchangeable: "medium chain triglycerides" matches "Medium-Chain Triglycerides", and the other way round
+* Hover card: the first sentence is no longer cut at "St." — the card of St. John's Wort showed only "St."
+* The matching code is now the same as in the Evipedia browser extension (0.4.4), so both mark the same terms and lead to the same review
+
 ### v1.0.11 — 2026-10-13
 
 * "May" (a Hawthorn alias) is no longer auto-highlighted — it collided with the verb and the month. Explicit data-evipedia marks still work
