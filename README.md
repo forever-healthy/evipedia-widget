@@ -1,4 +1,4 @@
-![Version 1.0.13](https://img.shields.io/badge/Version-1.0.13-green.svg)
+![Version 1.0.14](https://img.shields.io/badge/Version-1.0.14-green.svg)
 [![Forever Healthy](https://img.shields.io/badge/(c)_2026-Forever_Healthy-573D7D.svg)](https://forever-healthy.org)
 ![evipedia.ai](./docs/evipedia-header.png)
 
@@ -87,10 +87,10 @@ The card is rendered inside a **Shadow DOM**, so the host page's CSS can't affec
 
 | Endpoint | Description |
 |---|---|
-| `GET /reviews.json` | Catalog: `canonical_name`, `alternate_names[]`, `permalink`, `category`, `creation_date`, `er_conclusion` |
+| `GET /reviews-compact.json` | Compact catalog, per review: `canonical_name`, `canonical_topic`, `alternate_names[]`, `permalink`, `er_conclusion_short` (the first sentence of the conclusion). About 120 KB compressed |
 | `GET /{permalink}` | Full evidence review (the card's click-through target) |
 
-> **Cross-origin note.** Because the widget runs on partner origins and fetches `reviews.json` from evipedia.ai, that endpoint is served with `Access-Control-Allow-Origin: *`.
+> **Cross-origin note.** Because the widget runs on partner origins and fetches `reviews-compact.json` from evipedia.ai, that endpoint is served with `Access-Control-Allow-Origin: *`.
 
 ## License
 

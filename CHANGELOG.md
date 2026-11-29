@@ -1,6 +1,12 @@
 # Evipedia Widget - Change Log
 
 
+### v1.0.14 — 2026-11-29
+
+* The widget loads Evipedia's new compact index, `/reviews-compact.json`, instead of `/reviews.json`: about 120 KB instead of 616 KB over the network. The hover cards are unchanged
+* The index is kept in the page's Cache Storage and fetched at most once a day per site and visitor (it was fetched again after ten minutes). Where Cache Storage is not available, the widget fetches per page as before
+* The sentence on the card is cut by Evipedia now (`er_conclusion_short`), no longer by the widget
+
 ### v1.0.13 — 2026-11-29
 
 * The hover card's title is the review's topic, e.g. "Topical NMN for Hair Regrowth" instead of "Topical NMN", so it is clear which review the sentence comes from when several reviews share one name

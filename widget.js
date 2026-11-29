@@ -18,7 +18,7 @@
 (function (global) {
   "use strict";
 
-  var VERSION = "1.0.13";
+  var VERSION = "1.0.14";
 
   var BASE_URL = "https://evipedia.ai"; // where reviews.json and reviews are served
   var ATTR = "data-evipedia";           // attribute that marks opt-in terms
@@ -256,21 +256,67 @@
     return data;
   }
 
+  // The reviews come from Evipedia's compact index: per review the names, the
+  // topic, the link and the one sentence the card shows (Evipedia cuts it), a
+  // fifth of /reviews.json. The widget keeps the file in the page's own Cache
+  // Storage and fetches at most once a day per site and visitor; the server only
+  // lets the browser's HTTP cache keep it for ten minutes. Where Cache Storage is
+  // missing or refused (http pages, some private modes) it fetches per page.
+  // NB: diverges from the extension, which keeps its copy in chrome.storage.local.
+  var REVIEWS_URL = BASE_URL + "/reviews-compact.json";
+  var REVIEWS_CACHE = "evipedia-widget";
+  var REVIEWS_STAMP = "x-evipedia-fetched";
+  var REVIEWS_MAX_AGE = 24 * 60 * 60 * 1000;
+
+  function fetchReviews() {
+    return fetch(REVIEWS_URL).then(function (r) {
+      if (!r.ok) throw new Error("reviews-compact.json HTTP " + r.status);
+      return r.json();
+    });
+  }
+
+  function openReviewsCache() {
+    try {
+      if (!global.caches || !global.caches.open) return Promise.resolve(null);
+      return global.caches.open(REVIEWS_CACHE).catch(function () { return null; });
+    } catch (e) { return Promise.resolve(null); }
+  }
+
+  function loadReviews() {
+    return openReviewsCache().then(function (cache) {
+      if (!cache) return fetchReviews();
+      return cache.match(REVIEWS_URL).catch(function () { return null; }).then(function (hit) {
+        var age = hit ? Date.now() - Number(hit.headers.get(REVIEWS_STAMP)) : -1;
+        if (hit && age >= 0 && age < REVIEWS_MAX_AGE) {
+          log("reviews from the stored copy, age", Math.round(age / 60000), "min");
+          return hit.json();
+        }
+        // No copy, or an old one: fetch. If that fails, an old copy still serves.
+        return fetchReviews().then(function (raw) {
+          try {
+            var h = { "content-type": "application/json" }; h[REVIEWS_STAMP] = String(Date.now());
+            cache.put(REVIEWS_URL, new Response(JSON.stringify(raw), { headers: h }))
+              .catch(function () {});
+          } catch (e) {}
+          return raw;
+        }, function (err) {
+          if (hit) return hit.json();
+          throw err;
+        });
+      });
+    });
+  }
+
   function loadIndex() {
     if (!indexPromise) {
-      var url = BASE_URL + "/reviews.json";
-      indexPromise = fetch(url)
-        .then(function (r) {
-          if (!r.ok) throw new Error("reviews.json HTTP " + r.status);
-          return r.json();
-        })
+      indexPromise = loadReviews()
         .then(function (raw) {
           var data = buildIndex(raw);
-          log("loaded", Object.keys(data.byKey).length, "review keys from", url);
+          log("loaded", Object.keys(data.byKey).length, "review keys from", REVIEWS_URL);
           return data;
         })
         .catch(function (err) {
-          log("failed to load reviews.json:", err.message);
+          log("failed to load reviews-compact.json:", err.message);
           return { byKey: {}, names: [] }; // fail soft — terms stay un-enhanced
         });
     }
@@ -283,26 +329,6 @@
     return String(str == null ? "" : str).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
-  }
-
-  // First sentence of a conclusion, for the compact hover card. Splits on
-  // sentence-ending punctuation followed by whitespace, but skips decimals
-  // (3.5) and common abbreviations (e.g., i.e., vs.) so they don't cut short.
-  var ABBR = /^(?:e\.g|i\.e|vs|etc|approx|cf|al|Dr|Mr|Mrs|Ms|Prof|Fig|St|Jr|Sr)$/i;
-  function firstSentence(text) {
-    var s = String(text == null ? "" : text).replace(/\s+/g, " ").trim();
-    for (var i = 0; i < s.length; i++) {
-      var c = s.charAt(i);
-      if (c !== "." && c !== "!" && c !== "?") continue;
-      var next = s.charAt(i + 1);
-      if (next && next !== " ") continue;            // e.g. "3.5", mid-token dot
-      // last word before the mark, minus any leading punctuation like "("
-      var lastWord = s.slice(0, i).split(" ").pop().replace(/^[^A-Za-z]+/, "");
-      if (ABBR.test(lastWord)) continue;             // known abbreviation
-      if (/^[A-Z]$/.test(lastWord)) continue;        // single-letter initial
-      return s.slice(0, i + 1);
-    }
-    return s;
   }
 
   // With a card open, ms to rest on another term before switching to its card
@@ -359,7 +385,7 @@
         '<div class="body">' +
           '<p class="kicker">evipedia · evidence review</p>' +
           '<p class="title">' + escapeHtml(cardTitle(review)) + "</p>" +
-          '<p class="conclusion">' + escapeHtml(firstSentence(review.er_conclusion)) + "</p>" +
+          '<p class="conclusion">' + escapeHtml(review.er_conclusion_short || "") + "</p>" +
           '<a class="more" href="' + escapeHtml(reviewUrl(review.permalink)) +
             '" target="_blank" rel="noopener">See the review →</a>' +
         "</div>";
